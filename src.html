@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>画像QRリーダー</title>
+<meta name="claude:search" content="スマホに保存した画像やスクリーンショットからQRコードを読み取るツール。写真を選ぶ・ドロップする・貼り付けると、画像内のQRコードを探して中身のテキストやURLを表示し、コピーやリンクを開くことができる。白地に緑のブロックの薬ラベル風デザインで、読み取り位置を画像上に枠で示す。QRスキャナー、QRコード読み取り、画像からQR解析。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 手早く確実、余計な説明なしの道具
+   IDEA: 薬箱のラベル。画像を入れる枠と、読めた中身を書いたラベル片
+   PICTURE: ファインダー角つきの投入枠 → 読み取った画像に緑の検出枠
+   COLOUR and TYPE: 白・エメラルド #00a86b・淡ピンク #ffd6e0・黒、夜は #04140d／Schibsted Grotesk
+   LAYOUT: 上に投入枠、下に結果ラベル、履歴。600px以上で2列 */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0b0b,#eaf6ef);--em:#00a86b;--emd:light-dark(#00804f,#3fd69a);--pk:light-dark(#ffd6e0,#3a1f28);--line:light-dark(#0b0b0b,#2b5a44);--mut:light-dark(#4b5551,#9fb8ab);--card:light-dark(#fff,#0a2219)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk","Hiragino Sans","Yu Gothic UI",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--em);color:#fff;padding:18px max(5vw,16px) 16px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(26px,6vw,40px);line-height:1.05;font-weight:800;text-wrap:balance}
+header p{margin:0;font-size:15px;opacity:.92}
+main{max-width:1240px;margin:0 auto;padding:20px max(5vw,16px) 40px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){main{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start}}
+.drop{position:relative;border:2px solid var(--line);border-radius:6px;background:var(--card);min-height:clamp(260px,52vw,420px);display:grid;place-items:center;cursor:pointer;overflow:hidden;transition:background .15s}
+.drop.over{background:var(--pk)}
+.drop:focus-visible{outline:3px solid var(--em);outline-offset:3px}
+.corner{position:absolute;width:44px;height:44px;border:6px solid var(--em)}
+.c1{top:16px;left:16px;border-right:0;border-bottom:0}.c2{top:16px;right:16px;border-left:0;border-bottom:0}
+.c3{bottom:16px;left:16px;border-right:0;border-top:0}.c4{bottom:16px;right:16px;border-left:0;border-top:0}
+.prompt{text-align:center;padding:24px 64px}
+.prompt b{display:block;font-size:clamp(22px,5vw,30px);line-height:1.15;font-weight:800;margin-bottom:8px}
+.prompt span{color:var(--mut);font-size:15px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 18px;border-radius:4px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:600 16px/1 inherit;font-family:inherit;cursor:pointer;text-decoration:none}
+.btn.pri{background:var(--em);border-color:var(--em);color:#fff}
+.btn:focus-visible{outline:3px solid var(--em);outline-offset:2px}
+.btn:disabled{opacity:.5;cursor:default}
+.pick{margin-top:18px}
+#stage{position:absolute;inset:0;display:none;background:light-dark(#f3f5f4,#061a12)}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.drop.has #stage{display:block}.drop.has .prompt{display:none}
+#status{position:absolute;left:12px;right:12px;bottom:12px;background:var(--ink);color:var(--bg);font-size:15px;padding:8px 12px;border-radius:4px;display:none}
+#status.on{display:block}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.side h2{font-size:20px;margin:0 0 10px;font-weight:800}
+.label{border:2px solid var(--line);border-radius:6px;overflow:hidden;margin-bottom:14px;background:var(--card)}
+.label .hd{background:var(--pk);padding:8px 14px;font-size:14px;font-weight:600;display:flex;justify-content:space-between;gap:10px;border-bottom:2px solid var(--line)}
+.label .bd{padding:14px;font-size:17px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.label .ft{display:flex;gap:8px;flex-wrap:wrap;padding:0 14px 14px}
+.empty{border:2px dashed var(--line);border-radius:6px;padding:22px;color:var(--mut);font-size:15px}
+.miss{background:var(--pk);border:2px solid var(--line);border-radius:6px;padding:14px;margin-bottom:14px}
+.miss b{display:block;font-size:17px}
+.hist{list-style:none;margin:0;padding:0;border-top:2px solid var(--line)}
+.hist li{display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}
+.hist li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.hist li time{color:var(--mut);font-size:13px;white-space:nowrap}
+.hist .btn{min-height:44px;padding:0 12px;font-size:14px}
+.hrow{display:flex;justify-content:space-between;align-items:center;margin:26px 0 8px;gap:10px}
+.hrow h2{margin:0}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--em);color:#fff;padding:10px 18px;border-radius:4px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+.note{color:var(--mut);font-size:13px;margin-top:10px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><h1>画像QRリーダー</h1><p>保存した写真・スクショからQRコードを読み取ります</p></header>
+<main>
+<section>
+  <div class="drop" id="drop" tabindex="0" role="button" aria-label="画像を選ぶ">
+    <i class="corner c1"></i><i class="corner c2"></i><i class="corner c3"></i><i class="corner c4"></i>
+    <div class="prompt">
+      <b>QRコードの画像を選ぶ</b>
+      <span>タップして写真から選択<br>PCならドロップ・貼り付け(Ctrl+V)も可</span>
+      <div class="pick"><span class="btn pri">写真を選ぶ</span></div>
+    </div>
+    <div id="stage"><canvas id="cv"></canvas></div>
+    <div id="status"></div>
+  </div>
+  <input type="file" id="file" accept="image/*" multiple hidden>
+  <div class="bar">
+    <button class="btn pri" id="again">別の画像を選ぶ</button>
+    <button class="btn" id="rescan" disabled>もう一度くわしく探す</button>
+  </div>
+  <p class="note">画像はこの端末の中だけで処理され、どこにも送信されません。</p>
+</section>
+<section class="side">
+  <h2>読み取り結果</h2>
+  <div id="out"><div class="empty">まだ画像が選ばれていません。複数枚まとめて選ぶこともできます。</div></div>
+  <div class="hrow"><h2>履歴</h2><button class="btn" id="clr">履歴を消す</button></div>
+  <ul class="hist" id="hist"></ul>
+</section>
+</main>
+<div class="toast" id="toast"></div>
+<script>/*JSQR*/</script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const drop=$('#drop'),file=$('#file'),cv=$('#cv'),out=$('#out'),st=$('#status'),histEl=$('#hist');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let lastBitmap=null,lastName='',results=[];
+const KEY='qrreader.hist.v1';
+const loadH=()=>{try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){return[]}};
+const saveH=h=>{try{localStorage.setItem(KEY,JSON.stringify(h.slice(0,50)))}catch(e){}};
+function status(t){st.textContent=t;st.classList.toggle('on',!!t)}
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),1600)}
+const isUrl=s=>/^https?:\/\/\S+$/i.test(s.trim());
+
+async function toBitmap(blob){
+  if(window.createImageBitmap){try{return await createImageBitmap(blob,{imageOrientation:'from-image'})}catch(e){}}
+  return await new Promise((ok,ng)=>{const u=URL.createObjectURL(blob),im=new Image();im.onload=()=>{ok(im)};im.onerror=()=>ng(new Error('画像を開けませんでした'));im.src=u});
+}
+function draw(src,w,h,rect){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d',{willReadFrequently:true});
+  x.fillStyle='#fff';x.fillRect(0,0,w,h);
+  if(rect)x.drawImage(src,rect[0],rect[1],rect[2],rect[3],0,0,w,h);else x.drawImage(src,0,0,w,h);
+  return c;
+}
+// 見つけた場所を白で塗りつぶして、次のQRを探す
+function blank(ctx,loc){
+  const p=[loc.topLeftCorner,loc.topRightCorner,loc.bottomRightCorner,loc.bottomLeftCorner];
+  const cx=p.reduce((a,b)=>a+b.x,0)/4,cy=p.reduce((a,b)=>a+b.y,0)/4;
+  ctx.fillStyle='#fff';ctx.beginPath();
+  p.forEach((q,i)=>{const x=cx+(q.x-cx)*1.25,y=cy+(q.y-cy)*1.25;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+  ctx.closePath();ctx.fill();
+}
+function scanCanvas(c,found,ox,oy,sc,deep){
+  const ctx=c.getContext('2d',{willReadFrequently:true});
+  for(let n=0;n<8;n++){
+    const d=ctx.getImageData(0,0,c.width,c.height);
+    const r=jsQR(d.data,c.width,c.height,{inversionAttempts:deep?'attemptBoth':'dontInvert'});
+    if(!r||!r.data&&!(r.binaryData&&r.binaryData.length))return;
+    const pts=['topLeftCorner','topRightCorner','bottomRightCorner','bottomLeftCorner'].map(k=>({x:ox+r.location[k].x/sc,y:oy+r.location[k].y/sc}));
+    let text=r.data;
+    if(!text&&r.binaryData){try{text=new TextDecoder('shift_jis').decode(new Uint8Array(r.binaryData))}catch(e){}}
+    if(r.binaryData&&r.binaryData.length&&/[\u0080-ÿ]/.test(text)){
+      // UTF-8 / Shift_JIS の文字化けを補正
+      const b=new Uint8Array(r.binaryData);
+      for(const enc of['utf-8','shift_jis']){try{text=new TextDecoder(enc,{fatal:true}).decode(b);break}catch(e){}}
+    }
+    if(!found.some(f=>f.text===text&&Math.hypot(f.pts[0].x-pts[0].x,f.pts[0].y-pts[0].y)<60))found.push({text,pts});
+    blank(ctx,r.location);
+  }
+}
+async function scan(src,deep){
+  const W=src.width,H=src.height,found=[];
+  // 1) ブラウザ内蔵の検出器（使えれば速くて複数対応）
+  if('BarcodeDetector' in window){
+    try{
+      const bd=new BarcodeDetector({formats:['qr_code']});
+      const rs=await bd.detect(src);
+      for(const r of rs)found.push({text:r.rawValue,pts:r.cornerPoints.map(p=>({x:p.x,y:p.y}))});
+      if(found.length&&!deep)return found;
+    }catch(e){}
+  }
+  // 2) jsQR：いくつかの大きさで試す
+  const sizes=deep?[1600,1000,700,2400,450]:[1000,1600,700];
+  for(const m of sizes){
+    const sc=Math.min(1,m/Math.max(W,H));
+    status(`探しています…（${Math.round(W*sc)}px）`);await new Promise(r=>setTimeout(r,0));
+    scanCanvas(draw(src,Math.round(W*sc),Math.round(H*sc)),found,0,0,sc,deep);
+    if(found.length&&!deep)return found;
+  }
+  // 3) 画像を区切って、小さく写ったQRを探す
+  // 区切り方：通常は2×2、くわしくは原寸のまま1000px角で少しずつ重ねて全体をなめる
+  const T=deep?1000:Math.max(W,H)/2*1.3;
+  const tw=Math.min(T,W),th=Math.min(T,H),step=T*.75;
+  const nx=Math.max(1,Math.ceil((W-tw)/step)+1),ny=Math.max(1,Math.ceil((H-th)/step)+1);
+  if(nx*ny>1){
+    let k=0;
+    for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+      const x=nx>1?(W-tw)*i/(nx-1):0,y=ny>1?(H-th)*j/(ny-1):0;
+      const sc=Math.min(deep?2:1.5,1400/Math.max(tw,th));
+      status(`細かく探しています…（${++k}/${nx*ny}）`);await new Promise(r=>setTimeout(r,0));
+      scanCanvas(draw(src,Math.round(tw*sc),Math.round(th*sc),[x,y,tw,th]),found,x,y,sc,deep);
+    }
+  }
+  return found;
+}
+function paint(src,found){
+  const W=src.width,H=src.height,box=cv.getBoundingClientRect(),dpr=devicePixelRatio||1;
+  cv.width=Math.round(box.width*dpr);cv.height=Math.round(box.height*dpr);
+  const x=cv.getContext('2d'),s=Math.min(cv.width/W,cv.height/H),ox=(cv.width-W*s)/2,oy=(cv.height-H*s)/2;
+  x.clearRect(0,0,cv.width,cv.height);x.drawImage(src,ox,oy,W*s,H*s);
+  found.forEach((f,i)=>{
+    x.lineWidth=4*dpr;x.strokeStyle='#00a86b';x.fillStyle='rgba(0,168,107,.18)';x.beginPath();
+    f.pts.forEach((p,k)=>{const a=ox+p.x*s,b=oy+p.y*s;k?x.lineTo(a,b):x.moveTo(a,b)});x.closePath();x.fill();x.stroke();
+    if(found.length>1){const p=f.pts[0],a=ox+p.x*s,b=oy+p.y*s,r=14*dpr;
+      x.fillStyle='#00a86b';x.beginPath();x.arc(a,b,r,0,7);x.fill();x.fillStyle='#fff';x.font=`800 ${16*dpr}px sans-serif`;x.textAlign='center';x.textBaseline='middle';x.fillText(i+1,a,b);}
+  });
+}
+function render(name){
+  if(!results.length){
+    out.innerHTML=`<div class="miss"><b>QRコードが見つかりませんでした</b>「もう一度くわしく探す」を押すと、時間をかけて細かく探します。QRが小さすぎる・ぼやけている・一部が切れている画像は読めないことがあります。</div>`;return;
+  }
+  out.innerHTML=results.map((f,i)=>`<div class="label"><div class="hd"><span>${results.length>1?`No.${i+1}　`:''}${isUrl(f.text)?'URL':'テキスト'}</span><span>${esc(name)}</span></div>
+  <div class="bd">${esc(f.text)}</div><div class="ft"><button class="btn pri" data-copy="${i}">コピー</button>${isUrl(f.text)?`<a class="btn" href="${esc(f.text.trim())}" target="_blank" rel="noopener noreferrer">リンクを開く</a>`:''}</div></div>`).join('');
+}
+async function handle(files){
+  files=[...files].filter(f=>f&&f.type.startsWith('image/'));
+  if(!files.length)return;
+  const all=[];
+  for(const f of files){
+    drop.classList.add('has');status('画像を開いています…');
+    try{
+      const bm=await toBitmap(f);lastBitmap=bm;lastName=f.name||'貼り付け画像';
+      paint(bm,[]);
+      const found=await scan(bm,false);
+      paint(bm,found);
+      found.forEach(x=>all.push({...x,name:lastName}));
+      if(files.length===1){results=found;render(lastName)}
+    }catch(e){out.innerHTML=`<div class="miss"><b>画像を開けませんでした</b>${esc(e.message||e)}</div>`}
+  }
+  if(files.length>1){results=all;
+    out.innerHTML=all.length?'':`<div class="miss"><b>${files.length}枚ともQRコードが見つかりませんでした</b></div>`;
+    if(all.length)out.innerHTML=all.map((f,i)=>`<div class="label"><div class="hd"><span>No.${i+1}　${isUrl(f.text)?'URL':'テキスト'}</span><span>${esc(f.name)}</span></div><div class="bd">${esc(f.text)}</div><div class="ft"><button class="btn pri" data-copy="${i}">コピー</button>${isUrl(f.text)?`<a class="btn" href="${esc(f.text.trim())}" target="_blank" rel="noopener noreferrer">リンクを開く</a>`:''}</div></div>`).join('');
+  }
+  status('');$('#rescan').disabled=!lastBitmap;
+  addHist(all.length?all:results);
+}
+function addHist(list){
+  if(!list.length)return;
+  const h=loadH(),now=Date.now();
+  for(const f of list){const k=h.findIndex(x=>x.text===f.text);if(k>=0)h.splice(k,1);h.unshift({text:f.text,t:now})}
+  saveH(h);renderHist();
+}
+function renderHist(){
+  const h=loadH();
+  histEl.innerHTML=h.length?h.map((x,i)=>{const d=new Date(x.t);return `<li><span title="${esc(x.text)}">${esc(x.text)}</span><time>${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}</time><button class="btn" data-hcopy="${i}">コピー</button></li>`}).join(''):'<li><span style="color:var(--mut)">履歴はまだありません</span></li>';
+}
+async function copy(t){
+  if(window.Android&&Android.copy){Android.copy(t);toast('コピーしました');return}
+  try{await navigator.clipboard.writeText(t);toast('コピーしました')}
+  catch(e){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(_){}a.remove();toast(ok?'コピーしました':'コピーできませんでした。長押しで選択してください')}
+}
+drop.addEventListener('click',()=>file.click());
+drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();file.click()}});
+$('#again').addEventListener('click',()=>file.click());
+file.addEventListener('change',()=>{handle(file.files);file.value=''});
+['dragenter','dragover'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop',e=>handle(e.dataTransfer.files));
+document.addEventListener('paste',e=>{const fs=[...(e.clipboardData?.items||[])].filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile());if(fs.length)handle(fs)});
+$('#rescan').addEventListener('click',async()=>{
+  if(!lastBitmap)return;const b=$('#rescan');b.disabled=true;
+  const found=await scan(lastBitmap,true);results=found;paint(lastBitmap,found);render(lastName);status('');b.disabled=false;addHist(found);
+});
+out.addEventListener('click',e=>{const b=e.target.closest('[data-copy]');if(b)copy(results[+b.dataset.copy].text)});
+histEl.addEventListener('click',e=>{const b=e.target.closest('[data-hcopy]');if(b)copy(loadH()[+b.dataset.hcopy].text)});
+$('#clr').addEventListener('click',()=>{saveH([]);renderHist();toast('履歴を消しました')});
+const ro=new ResizeObserver(()=>{if(lastBitmap&&drop.classList.contains('has'))paint(lastBitmap,results)});ro.observe(drop);
+renderHist();
+// Androidアプリ版：共有メニューから受け取った画像を読み込む
+window.qrFromShared=async list=>{
+  try{const fs=await Promise.all(list.map(async it=>{const b=await (await fetch(it.u)).blob();return new File([b],it.n||'共有画像',{type:b.type||'image/jpeg'})}));handle(fs)}
+  catch(e){out.innerHTML=`<div class="miss"><b>共有された画像を開けませんでした</b>${esc(e.message||e)}</div>`}
+};
+if(window.Android){document.documentElement.classList.add('app');const s=document.querySelector('.prompt span');s.innerHTML='タップして写真から選択<br>ほかのアプリの「共有」からも送れます';}
+}
+</script>
+</body>
+</html>
